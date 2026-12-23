@@ -8856,7 +8856,7 @@ static void bt_ask_start(uint32_t kind, uint32_t len, uint32_t crc)
     bt_ask_until = up_s + 30u;
     in_menu = SCR_TOOLS;
     bt_ask_draw();
-    bt_line('P', kind == 'U' ? "ENDING U" : "ENDING L", 8);
+    bt_line('P', "ENDING", 6);
 }
 static void bt_ask_finish(uint32_t allow)
 {
@@ -8973,16 +8973,19 @@ static void bt_cmd(void)
         } else
             bt_line('E', "RR", 2);
     } else if (c == 'U') {                         /* U<length>,<8 hex CRC32>: OTA requires physical OK */
-        uint32_t i = 1, len, crc = 0, valid, v;
+        uint32_t i = 1, len, crc = 0, valid = 1, digits = 0;
         while (i < btl_n && btl[i] >= '0' && btl[i] <= '9')
             i++;
         valid = i > 1u && i <= 7u && i + 9u == btl_n && btl[i] == ',';
         len = valid ? bt_num(1) : 0;
         for (i++; valid && i < btl_n; i++) {
             char h = btl[i];
-            if (h >= 'a' && h <= 'f') h -= 32;
-            v = hexval(h);
-            if (v > 15u) { valid = 0; break; }
+            uint32_t v;
+            if (h >= '0' && h <= '9') v = (uint32_t)(h - '0');
+            else if (h >= 'a' && h <= 'f') v = (uint32_t)(h - 'a' + 10);
+            else if (h >= 'A' && h <= 'F') v = (uint32_t)(h - 'A' + 10);
+            else { valid = 0; break; }
+            if (++digits > 8u) { valid = 0; break; }
             crc = (crc << 4) | v;
         }
         if (valid && bt_ok == 2u && len >= 4096u && len <= 0x1E000u &&
