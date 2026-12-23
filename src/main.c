@@ -8880,19 +8880,8 @@ static void bt_cmd(void)
             bt_status();
         } else
             bt_line('E', "RR", 2);
-    } else if (c == 'U' && btl[1] >= '0' && btl[1] <= '9') {   /* U<length>,<crc32 hex>: a new program comes next */
-        uint32_t len = bt_num(1), crc = 0, i = 1;
-        while (i < btl_n && btl[i] != ',')
-            i++;
-        for (i++; i < btl_n; i++) {
-            char h = btl[i];
-            crc = (crc << 4) | (uint32_t)(h >= 'a' ? h - 'a' + 10 : h >= 'A' ? h - 'A' + 10 : h - '0');
-        }
-        if (bt_ok == 2u && len >= 4096u && len <= 0x1E000u && (!batt || batt_bar() >= 6u)) {
-            bt_line('O', "K", 1);
-            ota_start(len, crc);                   /* does not come back */
-        } else
-            bt_line('E', "RR", 2);
+    } else if (c == 'U') {                         /* firmware updates are cable-only */
+        bt_line('E', "RR", 2);                       /* never accept OTA data over Bluetooth */
     } else if (c == 'C') {                         /* C<n>: the channel list, 5 at a time from n */
         uint32_t n = bt_num(1), sent = 0;
         for (; n < NCHAN && sent < 5u; n++) {
