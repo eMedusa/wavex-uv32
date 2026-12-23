@@ -2228,7 +2228,7 @@ static void draw_bars(uint32_t level)              /* four signal bars in the st
 }
 
 static uint32_t bt_on, bt_link, nb_left;           /* Bluetooth setting / phone connected; message banner time */
-static uint8_t bt_ask, bt_injected, bt_physical;    /* hardware keypad source for privileged-operation approval */
+static uint8_t bt_ask, bt_physical;                   /* hardware keypad source for privileged-operation approval */
 static uint32_t bt_ask_until, bt_ask_len, bt_ask_crc;
 static char bt_name[16];                           /* the module's name, as the page reports it */
 static uint32_t text_hush;                         /* listen turns: a text is arriving, keep the speaker shut */
@@ -8839,12 +8839,10 @@ static void bt_go_home(void)                       /* the computer needs the hom
 static void bt_ask_draw(void)
 {
     bl_wake();
-    lcd_clear();
-    text_c(&F_MED, 92, "Bluetooth request", C_TEXT, C_BG);
-    text_c(&F_S8, 132, bt_ask == 'U' ? "Firmware update" : "Memory Link", C_ORNG, C_BG);
-    text_c(&F_S8, 174, "Press OK to allow", C_TEXT, C_BG);
-    text_c(&F_S8, 198, "Back to deny", C_DIM, C_BG);
-    text_c(&F_S8, 250, "Expires in 30 seconds", C_DIM, C_BG);
+    tool_bar("Bluetooth request");
+    hint(6, 60, bt_ask == 'U' ? "Firmware update" : "Memory Link");
+    hint(6, 270, "Press OK to allow");
+    hint(6, 290, "Back to deny");
 }
 static void bt_ask_start(uint32_t kind, uint32_t len, uint32_t crc)
 {
@@ -8862,24 +8860,23 @@ static void bt_ask_start(uint32_t kind, uint32_t len, uint32_t crc)
 }
 static void bt_ask_finish(uint32_t allow)
 {
-    uint32_t kind = bt_ask, len = bt_ask_len, crc = bt_ask_crc;
+    uint32_t kind = bt_ask;
     if (!kind)
         return;
     bt_ask = 0;
-    bt_ask_len = bt_ask_crc = bt_ask_until = 0;
     if (!allow) {
         bt_line('E', "RR", 2);
         in_menu = SCR_HOME;
         home_draw();
-        return;
+    } else {
+        bt_line('O', "K", 1);
+        if (kind == 'L') {
+            (void)lk_run(1u);
+            in_menu = SCR_HOME;
+            home_draw();
+        } else
+            ota_start(bt_ask_len, bt_ask_crc);
     }
-    bt_line('O', "K", 1);
-    if (kind == 'L') {
-        (void)lk_run(1u);
-        in_menu = SCR_HOME;
-        home_draw();
-    } else
-        ota_start(len, crc);
 }
 static void bt_ask_tick(void)
 {
@@ -8954,9 +8951,7 @@ static void bt_cmd(void)
         uint32_t n = bt_num(1);
         if (n < 20u) {
             bl_wake();
-            bt_injected = 1;
             on_key(n);
-            bt_injected = 0;
             bt_status();
         } else
             bt_line('E', "RR", 2);
@@ -8974,36 +8969,21 @@ static void bt_cmd(void)
         } else
             bt_line('E', "RR", 2);
     } else if (c == 'U') {                         /* U<length>,<8 hex CRC32>: OTA requires physical OK */
-        uint32_t len = 0, crc = 0, i = 1, len_digits = 0, crc_digits = 0, valid = 1;
-        while (i < btl_n && btl[i] != ',') {
-            char d = btl[i++];
-            if (d < '0' || d > '9' || ++len_digits > 6u) {
-                valid = 0;
-                continue;
-            }
-            if (valid) {
-                len = len * 10u + (uint32_t)(d - '0');
-                if (len > 0x1E000u)
-                    valid = 0;
-            }
-        }
-        if (i >= btl_n || !len_digits)
-            valid = 0;
-        else {
+        uint32_t i = 1, len, crc = 0, valid, v;
+        while (i < btl_n && btl[i] >= '0' && btl[i] <= '9')
             i++;
-            for (; i < btl_n; i++) {
-                char h = btl[i];
-                uint32_t v;
-                if (h >= '0' && h <= '9') v = (uint32_t)(h - '0');
-                else if (h >= 'a' && h <= 'f') v = (uint32_t)(h - 'a' + 10);
-                else if (h >= 'A' && h <= 'F') v = (uint32_t)(h - 'A' + 10);
-                else { valid = 0; break; }
-                if (++crc_digits > 8u) { valid = 0; break; }
-                crc = (crc << 4) | v;
-            }
+        valid = i > 1u && i <= 7u && i + 9u == btl_n && btl[i] == ',';
+        len = valid ? bt_num(1) : 0;
+        for (i++; valid && i < btl_n; i++) {
+            char h = btl[i];
+            if (h >= '0' && h <= '9') v = (uint32_t)(h - '0');
+            else if (h >= 'a' && h <= 'f') v = (uint32_t)(h - 'a' + 10);
+            else if (h >= 'A' && h <= 'F') v = (uint32_t)(h - 'A' + 10);
+            else { valid = 0; break; }
+            crc = (crc << 4) | v;
         }
-        if (valid && crc_digits == 8u && bt_ok == 2u &&
-            len >= 4096u && len <= 0x1E000u && (!batt || batt_bar() >= 6u))
+        if (valid && bt_ok == 2u && len >= 4096u && len <= 0x1E000u &&
+            (!batt || batt_bar() >= 6u))
             bt_ask_start('U', len, crc);
         else
             bt_line('E', "RR", 2);
@@ -12456,11 +12436,9 @@ static void tl_key(uint32_t k)
 static void on_key(uint32_t k)
 {
     if (bt_ask) {
-        if (!bt_physical || bt_injected)
-            return;
-        if (k == K_OK)
+        if (bt_physical && k == K_OK)
             bt_ask_finish(1);
-        else if (k == K_BACK)
+        else if (bt_physical && k == K_BACK)
             bt_ask_finish(0);
         return;
     }
