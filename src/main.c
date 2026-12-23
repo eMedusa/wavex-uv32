@@ -2228,7 +2228,7 @@ static void draw_bars(uint32_t level)              /* four signal bars in the st
 }
 
 static uint32_t bt_on, bt_link, nb_left;           /* Bluetooth setting / phone connected; message banner time */
-static uint8_t bt_ask, bt_injected;                /* physical confirmation for Bluetooth-only privileged operations */
+static uint8_t bt_ask, bt_injected, bt_physical;    /* hardware keypad source for privileged-operation approval */
 static uint32_t bt_ask_until, bt_ask_len, bt_ask_crc;
 static char bt_name[16];                           /* the module's name, as the page reports it */
 static uint32_t text_hush;                         /* listen turns: a text is arriving, keep the speaker shut */
@@ -8905,7 +8905,10 @@ static void bt_cmd(void)
             bt_page_draw();
     }
     if (c == 'L') {                                 /* Bluetooth Memory Link requires physical OK */
-        bt_ask_start('L', 0, 0);
+        if (btl_n == 1u)
+            bt_ask_start('L', 0, 0);
+        else
+            bt_line('E', "RR", 2);
     } else if (c == '?')
         bt_line('#', "UV32 fw " FW_VER, 99);
     else if (c == 'S')
@@ -8970,24 +8973,36 @@ static void bt_cmd(void)
             bt_status();
         } else
             bt_line('E', "RR", 2);
-    } else if (c == 'U' && btl[1] >= '0' && btl[1] <= '9') { /* U<length>,<crc32 hex> */
-        uint32_t len = bt_num(1), crc = 0, i = 1, digits = 0, valid = 1;
-        while (i < btl_n && btl[i] != ',')
-            i++;
-        if (i >= btl_n)
+    } else if (c == 'U') {                         /* U<length>,<8 hex CRC32>: OTA requires physical OK */
+        uint32_t len = 0, crc = 0, i = 1, len_digits = 0, crc_digits = 0, valid = 1;
+        while (i < btl_n && btl[i] != ',') {
+            char d = btl[i++];
+            if (d < '0' || d > '9' || ++len_digits > 6u) {
+                valid = 0;
+                continue;
+            }
+            if (valid) {
+                len = len * 10u + (uint32_t)(d - '0');
+                if (len > 0x1E000u)
+                    valid = 0;
+            }
+        }
+        if (i >= btl_n || !len_digits)
             valid = 0;
-        else
-            for (i++; i < btl_n; i++) {
+        else {
+            i++;
+            for (; i < btl_n; i++) {
                 char h = btl[i];
                 uint32_t v;
                 if (h >= '0' && h <= '9') v = (uint32_t)(h - '0');
                 else if (h >= 'a' && h <= 'f') v = (uint32_t)(h - 'a' + 10);
                 else if (h >= 'A' && h <= 'F') v = (uint32_t)(h - 'A' + 10);
                 else { valid = 0; break; }
-                if (++digits > 8u) { valid = 0; break; }
+                if (++crc_digits > 8u) { valid = 0; break; }
                 crc = (crc << 4) | v;
             }
-        if (valid && digits == 8u && bt_ok == 2u &&
+        }
+        if (valid && crc_digits == 8u && bt_ok == 2u &&
             len >= 4096u && len <= 0x1E000u && (!batt || batt_bar() >= 6u))
             bt_ask_start('U', len, crc);
         else
@@ -9028,6 +9043,8 @@ static void bt_tick(void)
     if (c != bt_link) {
         if (++deb >= (c ? 25u : 250u)) {           /* on: steady 50 ms; off: half a second (the pin blips) */
             deb = 0;
+            if (!c && bt_ask)
+                bt_ask_finish(0);                  /* a lost Bluetooth client cannot leave a live approval behind */
             bt_route(c);
             if (in_menu == SCR_HOME && !nb_left)
                 status_top(mode == M_FM ? 0 : s_level());
@@ -12439,7 +12456,7 @@ static void tl_key(uint32_t k)
 static void on_key(uint32_t k)
 {
     if (bt_ask) {
-        if (bt_injected)
+        if (!bt_physical || bt_injected)
             return;
         if (k == K_OK)
             bt_ask_finish(1);
@@ -13429,7 +13446,9 @@ void main_c(void)
             } else {
                 if (hold_key != K_NONE && last == hold_key && !klock) {  /* let go early: the key's normal press */
                     key_beep();
+                    bt_physical = 1;
                     on_key(hold_key);
+                    bt_physical = 0;
                 }
                 hold_key = K_NONE;
                 last = k;
@@ -13455,7 +13474,9 @@ void main_c(void)
             } else if (k != K_NONE && k != K_MULTI && (stable == 2u || (stable >= 30u && (k == K_UP || k == K_DOWN) && !(stable & 3u)))) {
                 if (stable == 2u)
                     key_beep();
+                bt_physical = 1;
                 on_key(k);
+                bt_physical = 0;
             }
             if (hold_key != K_NONE && stable >= 45u) {
                 uint32_t h = hold_key;
