@@ -8980,10 +8980,9 @@ static void bt_cmd(void)
         len = valid ? bt_num(1) : 0;
         for (i++; valid && i < btl_n; i++) {
             char h = btl[i];
-            if (h >= '0' && h <= '9') v = (uint32_t)(h - '0');
-            else if (h >= 'a' && h <= 'f') v = (uint32_t)(h - 'a' + 10);
-            else if (h >= 'A' && h <= 'F') v = (uint32_t)(h - 'A' + 10);
-            else { valid = 0; break; }
+            if (h >= 'a' && h <= 'f') h -= 32;
+            v = hexval(h);
+            if (v > 15u) { valid = 0; break; }
             crc = (crc << 4) | v;
         }
         if (valid && bt_ok == 2u && len >= 4096u && len <= 0x1E000u &&
