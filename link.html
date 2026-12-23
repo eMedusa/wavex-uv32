@@ -650,7 +650,7 @@ function handle(line) {
     if (k > 0 && !/[^\x20-\x7e]/.test(line.slice(k))) handle(line.slice(k));   // a good line stuck to the junk
     return;
   }
-  if (line === 'PENDING U' || line === 'PENDING L') { log('-- ' + line + ': waiting for physical OK on the radio', 'sys'); if (line.endsWith('U')) updUI('Waiting for you to press OK on the radio…'); else $('mlstate').textContent = 'Waiting for physical OK on the radio…'; return; }
+  if (line === 'PENDING') { log('-- waiting for physical OK on the radio', 'sys'); if (ota.state === 'starting') updUI('Waiting for you to press OK on the radio…'); if (ml.state === 'requesting') $('mlstate').textContent = 'Waiting for physical OK on the radio…'; return; }
   if (ota.state === 'running' || ota.state === 'starting') {     // the radio's updater asks for pages
     if (/^N[0-9A-F]{3}$/.test(line)) { ota.state = 'running'; otaServe(parseInt(line.slice(1), 16)); return; }
     if (line === 'D' && ota.state === 'running') { otaDone(); return; }
