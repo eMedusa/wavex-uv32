@@ -17,7 +17,7 @@ The UV-32's Bluetooth module is a BLE serial bridge. WaveX talks to it on the pr
 
 | Send | Reply / effect |
 |---|---|
-| `?` | `#UV32 fw 9.2 Bluetooth` (the version the radio runs) |
+| `?` | `#UV32 fw 9.3 Bluetooth` (the version the radio runs) |
 | `S` | one status line (see below) |
 | `N<name>` | rename the module, `OK` |
 | `F<hz>` | tune the VFO to that frequency in Hz, `OK` / `ERR` |
@@ -26,7 +26,7 @@ The UV-32's Bluetooth module is a BLE serial bridge. WaveX talks to it on the pr
 | `G<index>` | go to channel (0-based), `OK` |
 | `C<start>` | channel list from `start`, 5 per page |
 | `U<len>,<crc32 hex>` | Request a firmware update (see below); waits for physical OK on the radio |
-| `L` | Request Memory Link; waits for physical OK on the radio, then enters the binary protocol below |
+| `L` | Request Memory Link; waits for physical OK on the radio, then enters the binary protocol described below |
 
 The radio also sends on its own:
 
@@ -73,7 +73,7 @@ Bluetooth OTA and Memory Link requests are not accepted immediately. The radio m
 - Remote `K<code>` key injection is ignored while the approval prompt is active. A remote OK cannot approve the request.
 - Approval is single-use and specific to the requested operation.
 
-The Link app's Update and Memory Link tabs wait for this response. Memory Link reads and writes are limited by the firmware's existing address checks: erase/write are confined to the external data-flash region `0x180000–0x1FFFFF`.
+The Link app's Update and Memory Link tabs wait for this response. Memory Link reads remain available through the website; erase/write commands are confined by the firmware to the external data-flash region `0x180000–0x1FFFFF`.
 
 ## Firmware update
 
