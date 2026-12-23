@@ -283,7 +283,7 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 5px
 
   <!-- remote, channels, console -->
   <section class="card ctl">
-    <div class="seg" id="seg"><button data-tab="remote" class="on">Remote</button><button data-tab="chans">Channels</button><button data-tab="update">Update</button><button data-tab="console">Console</button></div>
+    <div class="seg" id="seg"><button data-tab="remote" class="on">Remote</button><button data-tab="chans">Channels</button><button data-tab="update">Update</button><button data-tab="memory">Memory Link</button><button data-tab="console">Console</button></div>
     <div class="tab on" id="tab-remote">
       <div class="screen"><span>Radio screen</span><b id="scrname">—</b></div>
       <div class="pad">
@@ -312,10 +312,25 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 5px
         <div class="updrow"><span>On the radio</span><b id="updradio">not connected</b></div>
         <div class="updrow"><span>Update file</span><b id="updfile">none chosen</b></div>
         <label class="pick" id="updpick">Choose firmware file…<input type="file" id="updinput" accept=".html,.htm,.bin" hidden></label>
-        <div class="note2">Pick the <b>uv32-fw.html</b> file you get for each new version (a .bin works too). The radio updates over Bluetooth in about 3 minutes: keep the PC near the radio, battery above 30%. If it gets cut off, the radio waits safely and you can finish with the cable.</div>
+        <div class="note2">Pick the <b>uv32-fw.html</b> file you get for each new version (a .bin works too). The radio will display a request: press its physical OK key to allow the update, or Back to deny it. Keep the PC near the radio and battery above 30%.</div>
         <div class="updbar"><i id="updfill"></i></div>
         <div id="updstate" class="updstate"></div>
         <button id="updgo" class="btn primary" disabled>Start update</button>
+      </div>
+    </div>
+    <div class="tab" id="tab-memory">
+      <div class="upd">
+        <div class="note2">Memory Link provides access to the radio's external data flash. Starting it requires physical confirmation on the radio. Reads are limited here to the external data area (0x180000–0x1FFFFF).</div>
+        <div class="updrow"><span>Session</span><b id="mlstatus">Not connected</b></div>
+        <button id="mlgo" class="btn primary">Request Memory Link</button>
+        <div class="updrow"><span>Read address (hex)</span><b><input id="mladdr" value="180000" maxlength="6" style="width:100px;text-align:right"></b></div>
+        <div class="updrow"><span>Length (bytes)</span><b><input id="mllen" type="number" min="1" max="65536" value="4096" style="width:110px;text-align:right"></b></div>
+        <button id="mlread" class="btn" disabled>Read and download region</button>
+        <div class="updrow"><span>Restore file</span><b><input id="mlfile" type="file" accept=".bin,.dat"></b></div>
+        <div class="note2">Restore is restricted to 4 KiB-aligned ranges wholly inside the external data area. It erases the selected sectors before writing. Make a backup first.</div>
+        <button id="mlwrite" class="btn danger" disabled>Erase and write file</button>
+        <button id="mlstop" class="btn" disabled>Close Memory Link</button>
+        <div id="mlstate" class="updstate">Connect to the radio, then request a session.</div>
       </div>
     </div>
     <div class="tab" id="tab-console">
@@ -364,6 +379,7 @@ let notifs = [], writes = [], talking = false, heardHello = 0, probeI = 0, probe
 let linked = false, byUser = false, retryT = null, trying = false, lastHeard = 0, lastStatus = 0;
 let st = null;                                   // the radio's latest status
 const ota = { img: null, ver: '', crc: 0, pages: 0, state: 'idle', gen: 0, t0: 0, armed: 0, last: -1, radioVer: '', waiting: null, fails: 0, refused: false };
+const ml = { state: 'idle', rx: [], waiters: [], busy: false };
 // The file an update started with (length, CRC32, version), kept until the radio reports it running: after a reload
 // the radio's updater still checks against that file, so resuming with any other one could never finish.
 function otaStarted() { const o = store.get('ota', null); return o && o.len && o.crc !== undefined ? o : null; }
@@ -581,7 +597,7 @@ setInterval(() => {                              // silence for 5 s: probably sw
 }, 1000);
 
 function send(line, quiet) {                     // in 20-byte pieces, one after another
-  if (!txc || ota.state === 'running') return false;
+  if (!txc || ota.state === 'running' || ml.state === 'running') return false;
   const data = enc.encode(line + '\n'), c = txc;
   queue = queue.then(async () => {
     for (let i = 0; i < data.length; i += 20) {
@@ -599,6 +615,7 @@ function cmd(line, kind, extra) {                // a command answered by OK or 
 }
 
 function take(s, key, raw) {
+  if (ml.state === 'running' && raw) { mlPush(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)); return; }
   if (linked && Date.now() - lastHeard > 5000) setConn('ok', 'Connected · ' + ((dev && dev.name) || 'UV-32'));
   lastHeard = Date.now();
   if (!talking && rawLogged < 40 && raw) {       // until the radio makes sense, show exactly what arrives
@@ -628,6 +645,7 @@ function handle(line) {
     if (k > 0 && !/[^\x20-\x7e]/.test(line.slice(k))) handle(line.slice(k));   // a good line stuck to the junk
     return;
   }
+  if (line === 'PENDING U' || line === 'PENDING L') { log('-- ' + line + ': waiting for physical OK on the radio', 'sys'); if (line.endsWith('U')) updUI('Waiting for you to press OK on the radio…'); else $('mlstate').textContent = 'Waiting for physical OK on the radio…'; return; }
   if (ota.state === 'running' || ota.state === 'starting') {     // the radio's updater asks for pages
     if (/^N[0-9A-F]{3}$/.test(line)) { ota.state = 'running'; otaServe(parseInt(line.slice(1), 16)); return; }
     if (line === 'D' && ota.state === 'running') { otaDone(); return; }
@@ -678,8 +696,11 @@ function ack(ok) {
     if (!ok) toast("The radio couldn't send here (no transmit on this frequency, or it is busy)", 'bad');
     saveMsgs(); drawMsgs();
   } else if (p.kind === 'U') {
-    if (ok) { ota.state = 'running'; ota.t0 = Date.now(); updUI('The radio is ready: sending…'); }
-    else { ota.state = 'idle'; updUI('The radio said no: battery too low, or it is still matching speed. Try again in a moment.', true); refresh(); }
+    if (ok) { ota.state = 'running'; ota.t0 = Date.now(); updUI('The radio approved the update: sending…'); }
+    else { ota.state = 'idle'; updUI('The radio denied or timed out the request. Try again when ready.', true); refresh(); }
+  } else if (p.kind === 'L') {
+    if (ok) { ml.state = 'running'; ml.rx = []; $('mlstatus').textContent = 'Approved · opening'; $('mlstate').textContent = 'Radio approved. Opening Memory Link…'; setTimeout(mlInit, 250); }
+    else { ml.state = 'idle'; $('mlstatus').textContent = 'Denied'; $('mlstate').textContent = 'The radio denied the request or it timed out.'; mlUI(); }
   } else if (!ok && (p.kind === 'F' || p.kind === 'G')) toast("The radio couldn't go there", 'bad');
 }
 
@@ -1177,6 +1198,10 @@ $('clear').onclick = clearMsgs;
 $('chq').oninput = drawChans;
 $('updinput').onchange = e => { if (e.target.files[0]) updPick(e.target.files[0]); e.target.value = ''; };
 $('updgo').onclick = updStart;
+$('mlgo').onclick = mlStart;
+$('mlread').onclick = mlReadRegion;
+$('mlwrite').onclick = mlWriteRegion;
+$('mlstop').onclick = mlStop;
 $('chreload').onclick = () => { if (!linked) toast('Connect to the radio first'); else { chLoading = false; loadChannels(); } };
 $('sendraw').onclick = () => { const v = $('raw').value.trim(); if (v) { send(v); $('raw').value = ''; } };
 $('raw').onkeydown = e => { if (e.key === 'Enter') $('sendraw').click(); };
@@ -1186,6 +1211,7 @@ for (const b of document.querySelectorAll('#seg button')) b.onclick = () => {
   for (const x of document.querySelectorAll('#seg button')) x.classList.toggle('on', x === b);
   for (const t of document.querySelectorAll('.tab')) t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab);
   if (b.dataset.tab === 'chans' && linked && !chans.length && !chLoading) loadChannels();
+  if (b.dataset.tab === 'memory') mlUI();
 };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { unread = 0; document.title = 'UV-32 Link'; } });
 document.body.dataset.pane = 'radio';
@@ -1199,7 +1225,7 @@ for (const b of document.querySelectorAll('#tabbar button')) b.onclick = () => {
 window.addEventListener('resize', resize);
 $('bell').classList.toggle('on', notifyOn);
 setConn('', 'Not connected');
-drawFavs(); drawMsgs(); drawChans(); refresh(); updUI(); resize(); requestAnimationFrame(frame);
+drawFavs(); drawMsgs(); drawChans(); refresh(); updUI(); mlUI(); resize(); requestAnimationFrame(frame);
 remembered();
 </script>
 </body>
