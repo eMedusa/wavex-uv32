@@ -8,8 +8,10 @@
 
 Flash it from your browser. No software to install. The factory loader is never touched.
 
+> **Security branch warning:** This branch contains hardened 9.3 firmware source, but the checked-in `index.html` still embeds the older, unpatched 9.2 image. Do not use that embedded image to flash the radio. Build this branch and replace the embedded image with the resulting patched binary first.
+
 [![Build](../../actions/workflows/build.yml/badge.svg)](../../actions/workflows/build.yml)
-![Version](https://img.shields.io/badge/firmware-9.2-2EB7FF)
+![Version](https://img.shields.io/badge/firmware-9.3-2EB7FF)
 ![Size](https://img.shields.io/badge/size-120%20of%20120%20KB-orange)
 ![MCU](https://img.shields.io/badge/MCU-Cortex--M0%20FT32F072-blue)
 ![License](https://img.shields.io/badge/license-GPL--3.0-green)
@@ -104,7 +106,7 @@ python3 gen_chans.py                 # only if you edited channels.csv
 sh build.sh                          # -> wavex-uv32.bin
 ```
 
-The build is reproducible: with clang 18 (the one in Ubuntu 24.04), `src/` builds byte-for-byte into `firmware/wavex-uv32-9.2.bin`. GitHub Actions builds every push and compares the result with that file.
+The build is reproducible: with clang 18 (the one in Ubuntu 24.04), `src/` builds byte-for-byte into `firmware/wavex-uv32-9.3.bin`. GitHub Actions builds every push and compares the result with that file.
 
 How it fits: plain C, no libraries, no hardware divide (Cortex-M0), `clang -Oz`, linked at `0x08001000` behind the factory loader. Every radio-chip register sequence was worked out by reading what the factory program writes; see **[docs/HARDWARE.md](docs/HARDWARE.md)**.
 
