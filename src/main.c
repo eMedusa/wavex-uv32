@@ -2228,7 +2228,7 @@ static void draw_bars(uint32_t level)              /* four signal bars in the st
 }
 
 static uint32_t bt_on, bt_link, nb_left;           /* Bluetooth setting / phone connected; message banner time */
-static uint8_t bt_ask, bt_physical;                   /* hardware keypad source for privileged-operation approval */
+static uint8_t bt_ask;
 static uint32_t bt_ask_until, bt_ask_len, bt_ask_crc;
 static char bt_name[16];                           /* the module's name, as the page reports it */
 static uint32_t text_hush;                         /* listen turns: a text is arriving, keep the speaker shut */
@@ -8864,24 +8864,28 @@ static void bt_ask_finish(uint32_t allow)
     if (!kind)
         return;
     bt_ask = 0;
-    if (!allow) {
+    if (!allow)
         bt_line('E', "RR", 2);
-        in_menu = SCR_HOME;
-        home_draw();
-    } else {
+    else {
         bt_line('O', "K", 1);
-        if (kind == 'L') {
-            (void)lk_run(1u);
-            in_menu = SCR_HOME;
-            home_draw();
-        } else
+        if (kind == 'U') {
             ota_start(bt_ask_len, bt_ask_crc);
+            return;
+        }
+        (void)lk_run(1u);
     }
+    in_menu = SCR_HOME;
+    home_draw();
 }
-static void bt_ask_tick(void)
+static void bt_key(uint32_t k)
 {
-    if (bt_ask && (int32_t)(up_s - bt_ask_until) >= 0)
-        bt_ask_finish(0);
+    if (bt_ask) {
+        if (k == K_OK)
+            bt_ask_finish(1);
+        else if (k == K_BACK)
+            bt_ask_finish(0);
+    } else
+        on_key(k);
 }
 
 static void bt_cmd(void)
@@ -9018,7 +9022,8 @@ static void bt_cmd(void)
 static void bt_tick(void)
 {
     static uint32_t deb;
-    bt_ask_tick();
+    if (bt_ask && (int32_t)(up_s - bt_ask_until) >= 0)
+        bt_ask_finish(0);
     uint32_t c = bt_on && ((R16(GPIOA + IDR) >> 14) & 1u);
     if (c != bt_link) {
         if (++deb >= (c ? 25u : 250u)) {           /* on: steady 50 ms; off: half a second (the pin blips) */
@@ -12435,13 +12440,8 @@ static void tl_key(uint32_t k)
 
 static void on_key(uint32_t k)
 {
-    if (bt_ask) {
-        if (bt_physical && k == K_OK)
-            bt_ask_finish(1);
-        else if (bt_physical && k == K_BACK)
-            bt_ask_finish(0);
+    if (bt_ask)
         return;
-    }
     DW_STAY();
     if (ck_ring) {                                 /* any key: the timer alarm stops */
         ck_ring = 0;
@@ -13424,9 +13424,7 @@ void main_c(void)
             } else {
                 if (hold_key != K_NONE && last == hold_key && !klock) {  /* let go early: the key's normal press */
                     key_beep();
-                    bt_physical = 1;
-                    on_key(hold_key);
-                    bt_physical = 0;
+                    bt_key(hold_key);
                 }
                 hold_key = K_NONE;
                 last = k;
@@ -13452,9 +13450,7 @@ void main_c(void)
             } else if (k != K_NONE && k != K_MULTI && (stable == 2u || (stable >= 30u && (k == K_UP || k == K_DOWN) && !(stable & 3u)))) {
                 if (stable == 2u)
                     key_beep();
-                bt_physical = 1;
-                on_key(k);
-                bt_physical = 0;
+                bt_key(k);
             }
             if (hold_key != K_NONE && stable >= 45u) {
                 uint32_t h = hold_key;
