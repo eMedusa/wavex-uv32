@@ -8856,7 +8856,7 @@ static void bt_ask_start(uint32_t kind, uint32_t len, uint32_t crc)
     bt_ask_until = up_s + 30u;
     in_menu = SCR_TOOLS;
     bt_ask_draw();
-    bt_line('P', "ENDING", 6);
+
 }
 static void bt_ask_finish(uint32_t allow)
 {
@@ -8973,20 +8973,19 @@ static void bt_cmd(void)
         } else
             bt_line('E', "RR", 2);
     } else if (c == 'U') {                         /* U<length>,<8 uppercase hex CRC32>: OTA requires physical OK */
-        uint32_t i = 1, len, crc = 0, valid;
+        uint32_t i = 1, len, crc = 0;
         while (i < btl_n && btl[i] >= '0' && btl[i] <= '9')
             i++;
-        valid = i > 1u && i <= 7u && i + 9u == btl_n && btl[i] == ',';
-        len = valid ? bt_num(1) : 0;
-        for (i++; valid && i < btl_n; i++) {
-            uint32_t v = hexval(btl[i]);
-            if (v > 15u) { valid = 0; break; }
-            crc = (crc << 4) | v;
-        }
-        if (valid && bt_ok == 2u && len >= 4096u && len <= 0x1E000u &&
-            (!batt || batt_bar() >= 6u))
-            bt_ask_start('U', len, crc);
-        else
+        if (i > 1u && i <= 7u && i + 9u == btl_n && btl[i] == ',') {
+            len = bt_num(1);
+            for (i++; i < btl_n; i++)
+                crc = (crc << 4) | hexval(btl[i]);
+            if (bt_ok == 2u && len >= 4096u && len <= 0x1E000u &&
+                (!batt || batt_bar() >= 6u))
+                bt_ask_start('U', len, crc);
+            else
+                bt_line('E', "RR", 2);
+        } else
             bt_line('E', "RR", 2);
     } else if (c == 'C') {                         /* C<n>: the channel list, 5 at a time from n */
         uint32_t n = bt_num(1), sent = 0;
