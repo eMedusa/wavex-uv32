@@ -448,6 +448,7 @@ function refresh() {
   $('go').disabled = !linked;
   $('sendraw').disabled = !linked;
   if (typeof updUI === 'function' && $('updgo')) updUI();
+  if (typeof mlUI === 'function' && $('mlgo')) mlUI();
 }
 
 async function connect(all) {
@@ -551,6 +552,10 @@ function locked() {                              // the radio answered: this is 
 
 function lost() {                                // the link dropped: say so at once, then keep trying to come back
   const was = linked;
+  if (ml.state !== 'idle') {
+    ml.state = 'idle'; ml.busy = false; ml.rx = [];
+    for (const w of ml.waiters.splice(0)) { clearTimeout(w.timer); w.reject(new Error('Bluetooth connection lost')); }
+  }
   ota.gen++;                                     // stop sending a page into a dead link
   if (ota.state === 'running') updUI('Link lost: reconnecting, the update carries on where it stopped…', true);
   if (ota.state === 'done') updUI('The radio is restarting with the new firmware…');
