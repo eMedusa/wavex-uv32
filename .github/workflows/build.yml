@@ -36,7 +36,7 @@ jobs:
           )
           page = pathlib.Path("index.html")
           html = page.read_text()
-          updated, count = re.subn(r"const PROGRAM = \{.*?\;", lambda _: program, html, count=1, flags=re.S)
+          updated, count = re.subn(r"const PROGRAM = \{.*?\};", lambda _: program, html, count=1, flags=re.S)
           if count != 1:
               raise SystemExit("could not find exactly one PROGRAM object in index.html")
           page.write_text(updated)
