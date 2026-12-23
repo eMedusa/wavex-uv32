@@ -67,7 +67,6 @@ c;end
 
 Bluetooth OTA and Memory Link requests are not accepted immediately. The radio must be on its Home screen, Bluetooth command speed must be settled, and it must not be transmitting. It displays the requested operation and requires a physical keypad action:
 
-- `PENDING` is sent to the client while the prompt is visible.
 - Press the radio's physical **OK** key to approve; the radio then sends `OK` and starts only the requested operation.
 - Press the physical **Back** key, or wait 30 seconds, to deny; the radio sends `ERR`.
 - Remote `K<code>` key injection is ignored while the approval prompt is active. A remote OK cannot approve the request.
