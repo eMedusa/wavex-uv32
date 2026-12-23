@@ -25,8 +25,8 @@ The UV-32's Bluetooth module is a BLE serial bridge. WaveX talks to it on the pr
 | `K<code>` | press a key (codes below), `OK` |
 | `G<index>` | go to channel (0-based), `OK` |
 | `C<start>` | channel list from `start`, 5 per page |
-| `U<len>,<crc32 hex>` | start a firmware update (see below) |
-| `L` | Rejected. Memory Link and its flash read/write commands are available through the programming cable only. |
+| `U<len>,<crc32 hex>` | Request a firmware update (see below); waits for physical OK on the radio |
+| `L` | Request Memory Link; waits for physical OK on the radio, then enters the binary protocol below |
 
 The radio also sends on its own:
 
@@ -62,6 +62,18 @@ c;end
 | 8 | 2 | 16 | up |
 | 9 | 5 | 17 | down |
 | 18 | P2 | 19 | P1 |
+
+## Physical approval for privileged Bluetooth operations
+
+Bluetooth OTA and Memory Link requests are not accepted immediately. The radio must be on its Home screen, Bluetooth command speed must be settled, and it must not be transmitting. It displays the requested operation and requires a physical keypad action:
+
+- `PENDING U` or `PENDING L` is sent to the client while the prompt is visible.
+- Press the radio's physical **OK** key to approve; the radio then sends `OK` and starts only the requested operation.
+- Press the physical **Back** key, or wait 30 seconds, to deny; the radio sends `ERR`.
+- Remote `K<code>` key injection is ignored while the approval prompt is active. A remote OK cannot approve the request.
+- Approval is single-use and specific to the requested operation.
+
+The Link app's Update and Memory Link tabs wait for this response. Memory Link reads and writes are limited by the firmware's existing address checks: erase/write are confined to the external data-flash region `0x180000–0x1FFFFF`.
 
 ## Firmware update
 
