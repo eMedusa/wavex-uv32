@@ -8803,11 +8803,11 @@ static void bt_ask_draw(void)
 {
     bl_wake();
     lcd_clear();
-    text_c(&F_MED, 120, 92, "Bluetooth request", C_TEXT, C_BG);
-    text_c(&F_S8, 120, 132, bt_ask == 'U' ? "Firmware update" : "Memory Link", C_ORNG, C_BG);
-    text_c(&F_S8, 120, 174, "Press OK to allow", C_TEXT, C_BG);
-    text_c(&F_S8, 120, 198, "Back to deny", C_DIM, C_BG);
-    text_c(&F_S8, 120, 250, "Expires in 30 seconds", C_DIM, C_BG);
+    text_c(&F_MED, 92, "Bluetooth request", C_TEXT, C_BG);
+    text_c(&F_S8, 132, bt_ask == 'U' ? "Firmware update" : "Memory Link", C_ORNG, C_BG);
+    text_c(&F_S8, 174, "Press OK to allow", C_TEXT, C_BG);
+    text_c(&F_S8, 198, "Back to deny", C_DIM, C_BG);
+    text_c(&F_S8, 250, "Expires in 30 seconds", C_DIM, C_BG);
 }
 static void bt_ask_start(uint32_t kind, uint32_t len, uint32_t crc)
 {
