@@ -8816,7 +8816,7 @@ static void bt_cmd(void)
     }
     if (c == 'L') {                                  /* memory Link is cable-only */
         bt_line('E', "RR", 2);                       /* no remote flash read/write over Bluetooth */
-    } else if (c == '?'))
+    } else if (c == '?')
         bt_line('#', "UV32 fw " FW_VER, 99);
     else if (c == 'S')
         bt_status();
