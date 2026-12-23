@@ -13460,7 +13460,7 @@ void main_c(void)
                 && (k == K_STAR || ((k == K_HASH || k == K_BACK || k == K_P1 || k == K_P2) && mode != M_FM && !nentry && !klock)
                     || ((k == K_SIDE1 || (k == K_SIDE0 && (stu_key[2] || mode != M_FM))) && !klock)))   /* 9.1: the lower one held: Monitor */   /* 9.0e: the top side key held: the channel menu (or Studio's job for it); 8.5 to 9.0d the lower one */
                 hold_key = k;
-            else if (klock && !wx_alarm) {        /* locked: only the talk button and holding * do anything */
+            else if (klock && !wx_alarm && !bt_ask) { /* locked keys still permit physical approval */
                 if (k != K_NONE && stable == 2u) {
                     const char *t = "Locked: hold *";
                     if (stu_fl) {                  /* 8.5: Studio's owner line, if there is one */
