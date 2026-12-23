@@ -8839,8 +8839,8 @@ static void bt_go_home(void)                       /* the computer needs the hom
 static void bt_ask_draw(void)
 {
     bl_wake();
-    tool_bar("Bluetooth request");
-    hint(6, 60, bt_ask == 'U' ? "Firmware update" : "Memory Link");
+    tool_bar("BT request");
+    hint(6, 60, bt_ask == 'U' ? "Update" : "Memory Link");
     hint(6, 270, "Press OK to allow");
     hint(6, 290, "Back to deny");
 }
@@ -8972,20 +8972,15 @@ static void bt_cmd(void)
             bt_status();
         } else
             bt_line('E', "RR", 2);
-    } else if (c == 'U') {                         /* U<length>,<8 hex CRC32>: OTA requires physical OK */
-        uint32_t i = 1, len, crc = 0, valid = 1, digits = 0;
+    } else if (c == 'U') {                         /* U<length>,<8 uppercase hex CRC32>: OTA requires physical OK */
+        uint32_t i = 1, len, crc = 0, valid;
         while (i < btl_n && btl[i] >= '0' && btl[i] <= '9')
             i++;
         valid = i > 1u && i <= 7u && i + 9u == btl_n && btl[i] == ',';
         len = valid ? bt_num(1) : 0;
         for (i++; valid && i < btl_n; i++) {
-            char h = btl[i];
-            uint32_t v;
-            if (h >= '0' && h <= '9') v = (uint32_t)(h - '0');
-            else if (h >= 'a' && h <= 'f') v = (uint32_t)(h - 'a' + 10);
-            else if (h >= 'A' && h <= 'F') v = (uint32_t)(h - 'A' + 10);
-            else { valid = 0; break; }
-            if (++digits > 8u) { valid = 0; break; }
+            uint32_t v = hexval(btl[i]);
+            if (v > 15u) { valid = 0; break; }
             crc = (crc << 4) | v;
         }
         if (valid && bt_ok == 2u && len >= 4096u && len <= 0x1E000u &&
