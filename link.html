@@ -1054,6 +1054,185 @@ function crc16x(b) {                             // the flash page's own check (
   for (let i = 0; i < b.length; i++) { c ^= b[i] << 8; for (let k = 0; k < 8; k++) c = c & 0x8000 ? ((c << 1) ^ 0x1021) & 0xFFFF : (c << 1) & 0xFFFF; }
   return c;
 }
+// ---------------------------------------------------------------- Bluetooth Memory Link (binary protocol)
+function mlUI() {
+  const active = ml.state === 'running';
+  $('mlgo').disabled = !linked || ml.state !== 'idle' || ota.state === 'running' || ota.state === 'starting';
+  $('mlread').disabled = !active || ml.busy;
+  $('mlwrite').disabled = !active || ml.busy;
+  $('mlstop').disabled = !active || ml.busy;
+  if (ml.state === 'idle' && !linked) $('mlstatus').textContent = 'Not connected';
+  else if (ml.state === 'requesting') $('mlstatus').textContent = 'Awaiting radio approval';
+  else if (active && !ml.busy) $('mlstatus').textContent = 'Connected';
+  else if (active && ml.busy) $('mlstatus').textContent = 'Working…';
+}
+function mlStart() {
+  if (!linked || ml.state !== 'idle') return;
+  ml.state = 'requesting';
+  $('mlstatus').textContent = 'Awaiting approval';
+  $('mlstate').textContent = 'Look at the radio and press its physical OK key. Back denies the request.';
+  mlUI();
+  if (!cmd('L', 'L')) { ml.state = 'idle'; mlUI(); return; }
+  setTimeout(() => {
+    if (ml.state === 'requesting') {
+      ml.state = 'idle';
+      for (let i = pend.length - 1; i >= 0; i--) if (pend[i].kind === 'L') pend.splice(i, 1);
+      $('mlstate').textContent = 'No response. The request may have expired; try again.';
+      mlUI();
+    }
+  }, 35000);
+}
+function mlPush(bytes) {
+  for (const b of bytes) ml.rx.push(b);
+  while (ml.waiters.length && ml.rx.length >= ml.waiters[0].n) {
+    const w = ml.waiters.shift();
+    clearTimeout(w.timer);
+    w.resolve(Uint8Array.from(ml.rx.splice(0, w.n)));
+  }
+}
+function mlReadExact(n, timeout = 6000) {
+  if (ml.rx.length >= n) return Promise.resolve(Uint8Array.from(ml.rx.splice(0, n)));
+  return new Promise((resolve, reject) => {
+    const w = { n, resolve, reject, timer: null };
+    w.timer = setTimeout(() => {
+      const i = ml.waiters.indexOf(w);
+      if (i >= 0) ml.waiters.splice(i, 1);
+      reject(new Error('Memory Link response timed out'));
+    }, timeout);
+    ml.waiters.push(w);
+  });
+}
+async function mlSendBytes(bytes) {
+  if (!linked || !txc || ml.state !== 'running') throw new Error('Memory Link is not active');
+  const c = txc;
+  queue = queue.then(async () => {
+    for (let i = 0; i < bytes.length; i += 20) {
+      if (!linked || ml.state !== 'running') throw new Error('Memory Link disconnected');
+      const part = bytes.slice(i, i + 20);
+      if (c.properties.writeWithoutResponse) await c.writeValueWithoutResponse(part);
+      else await c.writeValue(part);
+      await sleep(OTA_PACE);
+    }
+  });
+  await queue;
+}
+function mlMakeFrame(command, address = 0, payload = new Uint8Array()) {
+  if (payload.length > 256) throw new Error('Memory Link payload exceeds 256 bytes');
+  const body = new Uint8Array(6 + payload.length);
+  body[0] = command.charCodeAt(0);
+  body[1] = address >>> 16; body[2] = address >>> 8; body[3] = address;
+  body[4] = payload.length >>> 8; body[5] = payload.length;
+  body.set(payload, 6);
+  const crc = crc16x(body);
+  const frame = new Uint8Array(2 + body.length + 2);
+  frame[0] = 0x5A; frame[1] = 0xA5; frame.set(body, 2);
+  frame[frame.length - 2] = crc >>> 8; frame[frame.length - 1] = crc & 255;
+  return frame;
+}
+async function mlRequest(command, address = 0, payload = new Uint8Array(), responseBytes = 0) {
+  await mlSendBytes(mlMakeFrame(command, address, payload));
+  const a = await mlReadExact(1);
+  if (a[0] === 0x15) {
+    const reason = await mlReadExact(1);
+    throw new Error('Radio rejected ' + command + ' (reason ' + String.fromCharCode(reason[0]) + ')');
+  }
+  if (a[0] !== 0x06) throw new Error('Unexpected Memory Link response: 0x' + a[0].toString(16));
+  return responseBytes ? mlReadExact(responseBytes) : new Uint8Array();
+}
+async function mlInit() {
+  try {
+    ml.rx = [];
+    const id = await mlRequest('H', 0, new Uint8Array(), 4);
+    const v = await mlRequest('V', 0, new Uint8Array(), 7);
+    $('mlstatus').textContent = 'Connected · Memory Link ready';
+    $('mlstate').textContent = 'Flash ID ' + Array.from(id.slice(0, 3)).map(x => x.toString(16).padStart(2, '0')).join('') +
+      ' · protocol ' + v[0] + '.' + v[1] + ' · ' + (v[3] | (v[4] << 8)) + ' channels reported.';
+    mlUI();
+  } catch (e) {
+    $('mlstate').textContent = 'Could not open Memory Link: ' + e.message;
+    log('!! Memory Link: ' + e.message, 'err');
+    try { await mlRequest('Q'); } catch (_) {}
+    ml.state = 'idle'; mlUI();
+  }
+}
+function mlRange() {
+  const addrText = $('mladdr').value.trim().replace(/^0x/i, '');
+  if (!/^[0-9a-f]{1,6}$/i.test(addrText)) throw new Error('Enter a valid hexadecimal address');
+  const address = parseInt(addrText, 16);
+  const length = Number($('mllen').value);
+  if (!Number.isInteger(length) || length < 1 || length > 65536) throw new Error('Length must be 1–65536 bytes');
+  if (address < 0x180000 || address + length > 0x200000) throw new Error('This page only reads the external data area (0x180000–0x1FFFFF)');
+  return { address, length };
+}
+async function mlReadRegion() {
+  if (ml.state !== 'running' || ml.busy) return;
+  let range;
+  try { range = mlRange(); } catch (e) { toast(e.message, 'bad'); return; }
+  ml.busy = true; mlUI();
+  const out = new Uint8Array(range.length);
+  try {
+    for (let offset = 0; offset < range.length; offset += 256) {
+      const n = Math.min(256, range.length - offset);
+      const p = new Uint8Array([n >>> 8, n & 255]);
+      const r = await mlRequest('R', range.address + offset, p, n + 2);
+      const data = r.subarray(0, n), got = (r[n] << 8) | r[n + 1];
+      if (crc16x(data) !== got) throw new Error('Read CRC mismatch at 0x' + (range.address + offset).toString(16));
+      out.set(data, offset);
+      $('mlstate').textContent = 'Reading… ' + Math.min(offset + n, range.length) + ' / ' + range.length + ' bytes';
+    }
+    const blob = new Blob([out], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = 'uv32-flash-' + range.address.toString(16).padStart(6, '0') + '-' + range.length + '.bin';
+    a.click(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+    $('mlstate').textContent = 'Read complete: ' + out.length + ' bytes downloaded.';
+  } catch (e) {
+    $('mlstate').textContent = 'Read failed: ' + e.message;
+    log('!! Memory Link read: ' + e.message, 'err');
+  } finally { ml.busy = false; mlUI(); }
+}
+async function mlWriteRegion() {
+  if (ml.state !== 'running' || ml.busy) return;
+  const file = $('mlfile').files[0];
+  if (!file) { toast('Choose a .bin file first', 'bad'); return; }
+  const addrText = $('mladdr').value.trim().replace(/^0x/i, '');
+  if (!/^[0-9a-f]{1,6}$/i.test(addrText)) { toast('Enter a valid hexadecimal address', 'bad'); return; }
+  const address = parseInt(addrText, 16);
+  if (address < 0x180000 || address % 4096 || !file.size || file.size % 4096 || address + file.size > 0x200000) {
+    toast('Restore requires a 4 KiB-aligned address and a file whose size is a multiple of 4 KiB, within 0x180000–0x1FFFFF.', 'bad');
+    return;
+  }
+  if (!confirm('This erases ' + (file.size / 4096) + ' external-flash sector(s) at 0x' + address.toString(16) + ' and writes the selected file. Continue?')) return;
+  ml.busy = true; mlUI();
+  try {
+    const data = new Uint8Array(await file.arrayBuffer());
+    for (let off = 0; off < data.length; off += 4096) {
+      await mlRequest('E', address + off);
+      $('mlstate').textContent = 'Erased sector ' + (off / 4096 + 1) + ' / ' + (data.length / 4096);
+      for (let p = 0; p < 4096; p += 256) {
+        await mlRequest('W', address + off + p, data.slice(off + p, off + p + 256));
+      }
+      $('mlstate').textContent = 'Written sector ' + (off / 4096 + 1) + ' / ' + (data.length / 4096);
+    }
+    $('mlstate').textContent = 'Restore complete. Read the same region back to verify it.';
+  } catch (e) {
+    $('mlstate').textContent = 'Restore failed: ' + e.message;
+    log('!! Memory Link restore: ' + e.message, 'err');
+  } finally { ml.busy = false; mlUI(); }
+}
+async function mlStop() {
+  if (ml.state !== 'running' || ml.busy) return;
+  ml.busy = true; mlUI();
+  try {
+    await mlRequest('Q');
+    ml.state = 'idle'; ml.rx = [];
+    $('mlstatus').textContent = 'Closed';
+    $('mlstate').textContent = 'Memory Link closed.';
+  } catch (e) {
+    $('mlstate').textContent = 'Could not close cleanly: ' + e.message;
+    ml.state = 'idle';
+  } finally { ml.busy = false; mlUI(); }
+}
+
 function verIn(img) {                            // "UV32 fw 8.5e" inside the program ("UV-32 fw 6.3" before 7.4)
   const t = String.fromCharCode.apply(null, img.subarray(0, Math.min(img.length, 200000)));
   const m = t.match(/UV-?32 fw (\d+\.\d+[a-z]?)/);
