@@ -650,7 +650,7 @@ function handle(line) {
     if (k > 0 && !/[^\x20-\x7e]/.test(line.slice(k))) handle(line.slice(k));   // a good line stuck to the junk
     return;
   }
-  if (line === 'PENDING') { log('-- waiting for physical OK on the radio', 'sys'); if (ota.state === 'starting') updUI('Waiting for you to press OK on the radio…'); if (ml.state === 'requesting') $('mlstate').textContent = 'Waiting for physical OK on the radio…'; return; }
+
   if (ota.state === 'running' || ota.state === 'starting') {     // the radio's updater asks for pages
     if (/^N[0-9A-F]{3}$/.test(line)) { ota.state = 'running'; otaServe(parseInt(line.slice(1), 16)); return; }
     if (line === 'D' && ota.state === 'running') { otaDone(); return; }
@@ -693,7 +693,7 @@ function handle(line) {
 }
 
 function ack(ok) {
-  while (pend.length && Date.now() - pend[0].t > 10000) pend.shift();
+  while (pend.length && Date.now() - pend[0].t > (pend[0].kind === 'U' || pend[0].kind === 'L' ? 35000 : 10000)) pend.shift();
   const p = pend.shift();
   if (!p) return;
   if (p.kind === 'T') {
@@ -1246,8 +1246,8 @@ function updStart() {
   clearTimeout(probeT);
   cmd('U' + ota.img.length + ',' + ota.crc.toString(16).toUpperCase().padStart(8, '0'), 'U');
   log('-- update: ' + ota.img.length + ' bytes, ' + ota.pages + ' pages, crc ' + ota.crc.toString(16), 'sys');
-  updUI('Asking the radio to get ready…');
-  setTimeout(() => { if (ota.state === 'starting') { ota.state = 'idle'; updUI('No answer from the radio. Check it is connected and try again.', true); refresh(); } }, 6000);
+  updUI('Waiting for you to press OK on the radio…');
+  setTimeout(() => { if (ota.state === 'starting') { ota.state = 'idle'; updUI('No approval received. Check the radio and try again.', true); refresh(); } }, 35000);
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function otaServe(pg) {                    // the radio asked for page pg: A5 5A, page number, 1024 bytes, CRC32
