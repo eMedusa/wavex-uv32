@@ -26,7 +26,7 @@ The UV-32's Bluetooth module is a BLE serial bridge. WaveX talks to it on the pr
 | `G<index>` | go to channel (0-based), `OK` |
 | `C<start>` | channel list from `start`, 5 per page |
 | `U<len>,<crc32 hex>` | start a firmware update (see below) |
-| `L` | 8.5: open the link with the website, `OK`. From then on the radio speaks the binary frames described in [HARDWARE.md](HARDWARE.md) (hello, read, erase, write, finish) until the finish command or Back on the radio. Only from the home screen. |
+| `L` | Rejected. Memory Link and its flash read/write commands are available through the programming cable only. |
 
 The radio also sends on its own:
 
