@@ -283,7 +283,7 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 5px
 
   <!-- remote, channels, console -->
   <section class="card ctl">
-    <div class="seg" id="seg"><button data-tab="remote" class="on">Remote</button><button data-tab="chans">Channels</button><button data-tab="update">Update</button><button data-tab="console">Console</button></div>
+    <div class="seg" id="seg"><button data-tab="remote" class="on">Remote</button><button data-tab="chans">Channels</button><button data-tab="update">Update</button><button data-tab="memory">Memory Link</button><button data-tab="console">Console</button></div>
     <div class="tab on" id="tab-remote">
       <div class="screen"><span>Radio screen</span><b id="scrname">—</b></div>
       <div class="pad">
@@ -312,10 +312,25 @@ kbd { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 5px
         <div class="updrow"><span>On the radio</span><b id="updradio">not connected</b></div>
         <div class="updrow"><span>Update file</span><b id="updfile">none chosen</b></div>
         <label class="pick" id="updpick">Choose firmware file…<input type="file" id="updinput" accept=".html,.htm,.bin" hidden></label>
-        <div class="note2">Pick the <b>uv32-fw.html</b> file you get for each new version (a .bin works too). The radio updates over Bluetooth in about 3 minutes: keep the PC near the radio, battery above 30%. If it gets cut off, the radio waits safely and you can finish with the cable.</div>
+        <div class="note2">Pick the <b>uv32-fw.html</b> file you get for each new version (a .bin works too). The radio will display a request: press its physical OK key to allow the update, or Back to deny it. Keep the PC near the radio and battery above 30%.</div>
         <div class="updbar"><i id="updfill"></i></div>
         <div id="updstate" class="updstate"></div>
         <button id="updgo" class="btn primary" disabled>Start update</button>
+      </div>
+    </div>
+    <div class="tab" id="tab-memory">
+      <div class="upd">
+        <div class="note2">Memory Link provides access to the radio's external data flash. Starting it requires physical confirmation on the radio. Reads are limited here to the external data area (0x180000–0x1FFFFF).</div>
+        <div class="updrow"><span>Session</span><b id="mlstatus">Not connected</b></div>
+        <button id="mlgo" class="btn primary">Request Memory Link</button>
+        <div class="updrow"><span>Read address (hex)</span><b><input id="mladdr" value="180000" maxlength="6" style="width:100px;text-align:right"></b></div>
+        <div class="updrow"><span>Length (bytes)</span><b><input id="mllen" type="number" min="1" max="65536" value="4096" style="width:110px;text-align:right"></b></div>
+        <button id="mlread" class="btn" disabled>Read and download region</button>
+        <div class="updrow"><span>Restore file</span><b><input id="mlfile" type="file" accept=".bin,.dat"></b></div>
+        <div class="note2">Restore is restricted to 4 KiB-aligned ranges wholly inside the external data area. It erases the selected sectors before writing. Make a backup first.</div>
+        <button id="mlwrite" class="btn danger" disabled>Erase and write file</button>
+        <button id="mlstop" class="btn" disabled>Close Memory Link</button>
+        <div id="mlstate" class="updstate">Connect to the radio, then request a session.</div>
       </div>
     </div>
     <div class="tab" id="tab-console">
@@ -364,6 +379,7 @@ let notifs = [], writes = [], talking = false, heardHello = 0, probeI = 0, probe
 let linked = false, byUser = false, retryT = null, trying = false, lastHeard = 0, lastStatus = 0;
 let st = null;                                   // the radio's latest status
 const ota = { img: null, ver: '', crc: 0, pages: 0, state: 'idle', gen: 0, t0: 0, armed: 0, last: -1, radioVer: '', waiting: null, fails: 0, refused: false };
+const ml = { state: 'idle', rx: [], waiters: [], busy: false };
 // The file an update started with (length, CRC32, version), kept until the radio reports it running: after a reload
 // the radio's updater still checks against that file, so resuming with any other one could never finish.
 function otaStarted() { const o = store.get('ota', null); return o && o.len && o.crc !== undefined ? o : null; }
@@ -432,6 +448,7 @@ function refresh() {
   $('go').disabled = !linked;
   $('sendraw').disabled = !linked;
   if (typeof updUI === 'function' && $('updgo')) updUI();
+  if (typeof mlUI === 'function' && $('mlgo')) mlUI();
 }
 
 async function connect(all) {
@@ -535,6 +552,10 @@ function locked() {                              // the radio answered: this is 
 
 function lost() {                                // the link dropped: say so at once, then keep trying to come back
   const was = linked;
+  if (ml.state !== 'idle') {
+    ml.state = 'idle'; ml.busy = false; ml.rx = [];
+    for (const w of ml.waiters.splice(0)) { clearTimeout(w.timer); w.reject(new Error('Bluetooth connection lost')); }
+  }
   ota.gen++;                                     // stop sending a page into a dead link
   if (ota.state === 'running') updUI('Link lost: reconnecting, the update carries on where it stopped…', true);
   if (ota.state === 'done') updUI('The radio is restarting with the new firmware…');
@@ -581,7 +602,7 @@ setInterval(() => {                              // silence for 5 s: probably sw
 }, 1000);
 
 function send(line, quiet) {                     // in 20-byte pieces, one after another
-  if (!txc || ota.state === 'running') return false;
+  if (!txc || ota.state === 'running' || ml.state === 'running') return false;
   const data = enc.encode(line + '\n'), c = txc;
   queue = queue.then(async () => {
     for (let i = 0; i < data.length; i += 20) {
@@ -599,6 +620,7 @@ function cmd(line, kind, extra) {                // a command answered by OK or 
 }
 
 function take(s, key, raw) {
+  if (ml.state === 'running' && raw) { mlPush(new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)); return; }
   if (linked && Date.now() - lastHeard > 5000) setConn('ok', 'Connected · ' + ((dev && dev.name) || 'UV-32'));
   lastHeard = Date.now();
   if (!talking && rawLogged < 40 && raw) {       // until the radio makes sense, show exactly what arrives
@@ -628,6 +650,7 @@ function handle(line) {
     if (k > 0 && !/[^\x20-\x7e]/.test(line.slice(k))) handle(line.slice(k));   // a good line stuck to the junk
     return;
   }
+
   if (ota.state === 'running' || ota.state === 'starting') {     // the radio's updater asks for pages
     if (/^N[0-9A-F]{3}$/.test(line)) { ota.state = 'running'; otaServe(parseInt(line.slice(1), 16)); return; }
     if (line === 'D' && ota.state === 'running') { otaDone(); return; }
@@ -670,7 +693,7 @@ function handle(line) {
 }
 
 function ack(ok) {
-  while (pend.length && Date.now() - pend[0].t > 10000) pend.shift();
+  while (pend.length && Date.now() - pend[0].t > (pend[0].kind === 'U' || pend[0].kind === 'L' ? 35000 : 10000)) pend.shift();
   const p = pend.shift();
   if (!p) return;
   if (p.kind === 'T') {
@@ -678,8 +701,11 @@ function ack(ok) {
     if (!ok) toast("The radio couldn't send here (no transmit on this frequency, or it is busy)", 'bad');
     saveMsgs(); drawMsgs();
   } else if (p.kind === 'U') {
-    if (ok) { ota.state = 'running'; ota.t0 = Date.now(); updUI('The radio is ready: sending…'); }
-    else { ota.state = 'idle'; updUI('The radio said no: battery too low, or it is still matching speed. Try again in a moment.', true); refresh(); }
+    if (ok) { ota.state = 'running'; ota.t0 = Date.now(); updUI('The radio approved the update: sending…'); }
+    else { ota.state = 'idle'; updUI('The radio denied or timed out the request. Try again when ready.', true); refresh(); }
+  } else if (p.kind === 'L') {
+    if (ok) { ml.state = 'running'; ml.rx = []; $('mlstatus').textContent = 'Approved · opening'; $('mlstate').textContent = 'Radio approved. Opening Memory Link…'; setTimeout(mlInit, 250); }
+    else { ml.state = 'idle'; $('mlstatus').textContent = 'Denied'; $('mlstate').textContent = 'The radio denied the request or it timed out.'; mlUI(); }
   } else if (!ok && (p.kind === 'F' || p.kind === 'G')) toast("The radio couldn't go there", 'bad');
 }
 
@@ -1033,6 +1059,143 @@ function crc16x(b) {                             // the flash page's own check (
   for (let i = 0; i < b.length; i++) { c ^= b[i] << 8; for (let k = 0; k < 8; k++) c = c & 0x8000 ? ((c << 1) ^ 0x1021) & 0xFFFF : (c << 1) & 0xFFFF; }
   return c;
 }
+// ---------------------------------------------------------------- Bluetooth Memory Link (binary protocol)
+function mlUI() {
+  const active = ml.state === 'running';
+  $('mlgo').disabled = !linked || ml.state !== 'idle' || ota.state === 'running' || ota.state === 'starting';
+  $('mlread').disabled = !active || ml.busy; $('mlwrite').disabled = !active || ml.busy; $('mlstop').disabled = !active || ml.busy;
+  if (ml.state === 'idle' && !linked) $('mlstatus').textContent = 'Not connected';
+  else if (ml.state === 'requesting') $('mlstatus').textContent = 'Awaiting radio approval';
+  else if (active && !ml.busy) $('mlstatus').textContent = 'Connected';
+  else if (active && ml.busy) $('mlstatus').textContent = 'Working…';
+}
+function mlStart() {
+  if (!linked || ml.state !== 'idle') return;
+  ml.state = 'requesting'; $('mlstatus').textContent = 'Awaiting approval';
+  $('mlstate').textContent = 'Look at the radio and press its physical OK key. Back denies the request.';
+  mlUI();
+  if (!cmd('L', 'L')) { ml.state = 'idle'; mlUI(); return; }
+  setTimeout(() => {
+    if (ml.state === 'requesting') {
+      ml.state = 'idle';
+      for (let i = pend.length - 1; i >= 0; i--) if (pend[i].kind === 'L') pend.splice(i, 1);
+      $('mlstate').textContent = 'No response. The request may have expired; try again.'; mlUI();
+    }
+  }, 35000);
+}
+function mlPush(bytes) {
+  for (const b of bytes) ml.rx.push(b);
+  while (ml.waiters.length && ml.rx.length >= ml.waiters[0].n) {
+    const w = ml.waiters.shift(); clearTimeout(w.timer);
+    w.resolve(Uint8Array.from(ml.rx.splice(0, w.n)));
+  }
+}
+function mlReadExact(n, timeout = 6000) {
+  if (ml.rx.length >= n) return Promise.resolve(Uint8Array.from(ml.rx.splice(0, n)));
+  return new Promise((resolve, reject) => {
+    const w = { n, resolve, reject, timer: null };
+    w.timer = setTimeout(() => { const i = ml.waiters.indexOf(w); if (i >= 0) ml.waiters.splice(i, 1); reject(new Error('Memory Link response timed out')); }, timeout);
+    ml.waiters.push(w);
+  });
+}
+async function mlSendBytes(bytes) {
+  if (!linked || !txc || ml.state !== 'running') throw new Error('Memory Link is not active');
+  const c = txc;
+  queue = queue.then(async () => {
+    for (let i = 0; i < bytes.length; i += 20) {
+      if (!linked || ml.state !== 'running') throw new Error('Memory Link disconnected');
+      const part = bytes.slice(i, i + 20);
+      if (c.properties.writeWithoutResponse) await c.writeValueWithoutResponse(part); else await c.writeValue(part);
+      await sleep(OTA_PACE);
+    }
+  });
+  await queue;
+}
+function mlMakeFrame(command, address = 0, payload = new Uint8Array()) {
+  if (payload.length > 256) throw new Error('Memory Link payload exceeds 256 bytes');
+  const body = new Uint8Array(6 + payload.length);
+  body[0] = command.charCodeAt(0); body[1] = address >>> 16; body[2] = address >>> 8; body[3] = address;
+  body[4] = payload.length >>> 8; body[5] = payload.length; body.set(payload, 6);
+  const crc = crc16x(body), frame = new Uint8Array(2 + body.length + 2);
+  frame[0] = 0x5A; frame[1] = 0xA5; frame.set(body, 2);
+  frame[frame.length - 2] = crc >>> 8; frame[frame.length - 1] = crc & 255; return frame;
+}
+async function mlRequest(command, address = 0, payload = new Uint8Array(), responseBytes = 0) {
+  await mlSendBytes(mlMakeFrame(command, address, payload));
+  const a = await mlReadExact(1);
+  if (a[0] === 0x15) { const reason = await mlReadExact(1); throw new Error('Radio rejected ' + command + ' (reason ' + String.fromCharCode(reason[0]) + ')'); }
+  if (a[0] !== 0x06) throw new Error('Unexpected Memory Link response: 0x' + a[0].toString(16));
+  return responseBytes ? mlReadExact(responseBytes) : new Uint8Array();
+}
+async function mlInit() {
+  try {
+    ml.rx = [];
+    const id = await mlRequest('H', 0, new Uint8Array(), 4), v = await mlRequest('V', 0, new Uint8Array(), 7);
+    $('mlstatus').textContent = 'Connected · Memory Link ready';
+    $('mlstate').textContent = 'Flash ID ' + Array.from(id.slice(0, 3)).map(x => x.toString(16).padStart(2, '0')).join('') +
+      ' · protocol ' + v[0] + '.' + v[1] + ' · ' + (v[3] | (v[4] << 8)) + ' channels reported.';
+    mlUI();
+  } catch (e) {
+    $('mlstate').textContent = 'Could not open Memory Link: ' + e.message; log('!! Memory Link: ' + e.message, 'err');
+    try { await mlRequest('Q'); } catch (_) {} ml.state = 'idle'; mlUI();
+  }
+}
+function mlRange() {
+  const addrText = $('mladdr').value.trim().replace(/^0x/i, '');
+  if (!/^[0-9a-f]{1,6}$/i.test(addrText)) throw new Error('Enter a valid hexadecimal address');
+  const address = parseInt(addrText, 16), length = Number($('mllen').value);
+  if (!Number.isInteger(length) || length < 1 || length > 65536) throw new Error('Length must be 1–65536 bytes');
+  if (address < 0x180000 || address + length > 0x200000) throw new Error('This page only reads the external data area (0x180000–0x1FFFFF)');
+  return { address, length };
+}
+async function mlReadRegion() {
+  if (ml.state !== 'running' || ml.busy) return;
+  let range; try { range = mlRange(); } catch (e) { toast(e.message, 'bad'); return; }
+  ml.busy = true; mlUI(); const out = new Uint8Array(range.length);
+  try {
+    for (let offset = 0; offset < range.length; offset += 256) {
+      const n = Math.min(256, range.length - offset), p = new Uint8Array([n >>> 8, n & 255]);
+      const r = await mlRequest('R', range.address + offset, p, n + 2), data = r.subarray(0, n), got = (r[n] << 8) | r[n + 1];
+      if (crc16x(data) !== got) throw new Error('Read CRC mismatch at 0x' + (range.address + offset).toString(16));
+      out.set(data, offset); $('mlstate').textContent = 'Reading… ' + Math.min(offset + n, range.length) + ' / ' + range.length + ' bytes';
+    }
+    const blob = new Blob([out], { type: 'application/octet-stream' }), url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = 'uv32-flash-' + range.address.toString(16).padStart(6, '0') + '-' + range.length + '.bin'; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000); $('mlstate').textContent = 'Read complete: ' + out.length + ' bytes downloaded.';
+  } catch (e) { $('mlstate').textContent = 'Read failed: ' + e.message; log('!! Memory Link read: ' + e.message, 'err'); }
+  finally { ml.busy = false; mlUI(); }
+}
+async function mlWriteRegion() {
+  if (ml.state !== 'running' || ml.busy) return;
+  const file = $('mlfile').files[0]; if (!file) { toast('Choose a .bin file first', 'bad'); return; }
+  const addrText = $('mladdr').value.trim().replace(/^0x/i, '');
+  if (!/^[0-9a-f]{1,6}$/i.test(addrText)) { toast('Enter a valid hexadecimal address', 'bad'); return; }
+  const address = parseInt(addrText, 16);
+  if (address < 0x180000 || address % 4096 || !file.size || file.size % 4096 || address + file.size > 0x200000) {
+    toast('Restore requires a 4 KiB-aligned address and a file whose size is a multiple of 4 KiB, within 0x180000–0x1FFFFF.', 'bad'); return;
+  }
+  if (!confirm('This erases ' + (file.size / 4096) + ' external-flash sector(s) at 0x' + address.toString(16) + ' and writes the selected file. Continue?')) return;
+  ml.busy = true; mlUI();
+  try {
+    const data = new Uint8Array(await file.arrayBuffer());
+    for (let off = 0; off < data.length; off += 4096) {
+      await mlRequest('E', address + off);
+      $('mlstate').textContent = 'Erased sector ' + (off / 4096 + 1) + ' / ' + (data.length / 4096);
+      for (let p = 0; p < 4096; p += 256) await mlRequest('W', address + off + p, data.slice(off + p, off + p + 256));
+      $('mlstate').textContent = 'Written sector ' + (off / 4096 + 1) + ' / ' + (data.length / 4096);
+    }
+    $('mlstate').textContent = 'Restore complete. Read the same region back to verify it.';
+  } catch (e) { $('mlstate').textContent = 'Restore failed: ' + e.message; log('!! Memory Link restore: ' + e.message, 'err'); }
+  finally { ml.busy = false; mlUI(); }
+}
+async function mlStop() {
+  if (ml.state !== 'running' || ml.busy) return;
+  ml.busy = true; mlUI();
+  try { await mlRequest('Q'); ml.state = 'idle'; ml.rx = []; $('mlstatus').textContent = 'Closed'; $('mlstate').textContent = 'Memory Link closed.'; }
+  catch (e) { $('mlstate').textContent = 'Could not close cleanly: ' + e.message; ml.state = 'idle'; }
+  finally { ml.busy = false; mlUI(); }
+}
+
 function verIn(img) {                            // "UV32 fw 8.5e" inside the program ("UV-32 fw 6.3" before 7.4)
   const t = String.fromCharCode.apply(null, img.subarray(0, Math.min(img.length, 200000)));
   const m = t.match(/UV-?32 fw (\d+\.\d+[a-z]?)/);
@@ -1083,8 +1246,8 @@ function updStart() {
   clearTimeout(probeT);
   cmd('U' + ota.img.length + ',' + ota.crc.toString(16).toUpperCase().padStart(8, '0'), 'U');
   log('-- update: ' + ota.img.length + ' bytes, ' + ota.pages + ' pages, crc ' + ota.crc.toString(16), 'sys');
-  updUI('Asking the radio to get ready…');
-  setTimeout(() => { if (ota.state === 'starting') { ota.state = 'idle'; updUI('No answer from the radio. Check it is connected and try again.', true); refresh(); } }, 6000);
+  updUI('Waiting for you to press OK on the radio…');
+  setTimeout(() => { if (ota.state === 'starting') { ota.state = 'idle'; updUI('No approval received. Check the radio and try again.', true); refresh(); } }, 35000);
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function otaServe(pg) {                    // the radio asked for page pg: A5 5A, page number, 1024 bytes, CRC32
@@ -1177,6 +1340,10 @@ $('clear').onclick = clearMsgs;
 $('chq').oninput = drawChans;
 $('updinput').onchange = e => { if (e.target.files[0]) updPick(e.target.files[0]); e.target.value = ''; };
 $('updgo').onclick = updStart;
+$('mlgo').onclick = mlStart;
+$('mlread').onclick = mlReadRegion;
+$('mlwrite').onclick = mlWriteRegion;
+$('mlstop').onclick = mlStop;
 $('chreload').onclick = () => { if (!linked) toast('Connect to the radio first'); else { chLoading = false; loadChannels(); } };
 $('sendraw').onclick = () => { const v = $('raw').value.trim(); if (v) { send(v); $('raw').value = ''; } };
 $('raw').onkeydown = e => { if (e.key === 'Enter') $('sendraw').click(); };
@@ -1186,6 +1353,7 @@ for (const b of document.querySelectorAll('#seg button')) b.onclick = () => {
   for (const x of document.querySelectorAll('#seg button')) x.classList.toggle('on', x === b);
   for (const t of document.querySelectorAll('.tab')) t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab);
   if (b.dataset.tab === 'chans' && linked && !chans.length && !chLoading) loadChannels();
+  if (b.dataset.tab === 'memory') mlUI();
 };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { unread = 0; document.title = 'UV-32 Link'; } });
 document.body.dataset.pane = 'radio';
@@ -1199,7 +1367,7 @@ for (const b of document.querySelectorAll('#tabbar button')) b.onclick = () => {
 window.addEventListener('resize', resize);
 $('bell').classList.toggle('on', notifyOn);
 setConn('', 'Not connected');
-drawFavs(); drawMsgs(); drawChans(); refresh(); updUI(); resize(); requestAnimationFrame(frame);
+drawFavs(); drawMsgs(); drawChans(); refresh(); updUI(); mlUI(); resize(); requestAnimationFrame(frame);
 remembered();
 </script>
 </body>
