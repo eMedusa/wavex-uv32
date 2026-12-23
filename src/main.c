@@ -8814,11 +8814,9 @@ static void bt_cmd(void)
         if (++bt_ok == 2u && in_menu == SCR_MENU && bt_sub == 1u)
             bt_page_draw();
     }
-    if (c == 'L' && in_menu == SCR_HOME && !txing) {   /* 8.5: the link, over Bluetooth */
-        bt_line('O', "K", 1);
-        lk_run(1);
-        home_draw();
-    } else if (c == '?')
+    if (c == 'L') {                                  /* memory Link is cable-only */
+        bt_line('E', "RR", 2);                       /* no remote flash read/write over Bluetooth */
+    } else if (c == '?'))
         bt_line('#', "UV32 fw " FW_VER, 99);
     else if (c == 'S')
         bt_status();
